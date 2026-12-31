@@ -176,15 +176,12 @@ function PersonComposer(props: ComposerProps & { readonly person: PersonId }) {
 			// refusal puts it back here, its held files held again.
 			const sendOutside = (files: Deferred | undefined) => {
 				const { props, overlap } = latest.current;
+				const refused = refusalOf(store, message, sendNumber, props.onDraft);
 				let handed = false;
 				const over: HandOver = (session) => {
 					if (handed) return;
 					handed = true;
-					handOver(
-						{ person: props.person, session, message, how, files, source: store, sent: sendNumber },
-						host,
-						t("handedNotSent"),
-					);
+					handOver({ person: props.person, session, message, how, files, refused }, host, t("handedNotSent"));
 				};
 				void overlap((ctx) => props.send(parts, how, ctx, over)).then((result) => {
 					if (handed) return;
@@ -194,7 +191,7 @@ function PersonComposer(props: ComposerProps & { readonly person: PersonId }) {
 						return;
 					}
 					files?.back();
-					store.refused(message, result.error, sendNumber);
+					refused(result.error);
 				});
 			};
 			latest.current.props.notice?.onClose();
@@ -462,6 +459,7 @@ function PersonComposer(props: ComposerProps & { readonly person: PersonId }) {
 			draft={props.draft}
 			marks={marks}
 			onAttach={attachable ? onAttach : undefined}
+			onDraft={props.onDraft}
 			onSubmit={onSubmit}
 			store={store}
 			touch={touch}
@@ -473,11 +471,21 @@ function PersonComposer(props: ComposerProps & { readonly person: PersonId }) {
 	);
 }
 
+/** Keep the refusal outside the send's closure so a handed send can release its files as soon as they land. */
+function refusalOf(store: DraftStore, message: Message, number: number, onDraft: ComposerProps["onDraft"]) {
+	return (why: string) => {
+		// A late refusal restores the choice from send time only if nobody has begun another draft.
+		if (store.read().value.length === 0) onDraft?.("present");
+		store.refused(message, why, number);
+	};
+}
+
 /** The composer's root over draft `store`, memoized: typing renders only it and the prompt, never `children`. */
 const DraftRoot = memo(function DraftRoot(props: {
 	readonly store: DraftStore;
 	/** The draft's key; each draft has its own undo history. */
 	readonly draft: string;
+	readonly onDraft: ComposerProps["onDraft"];
 	readonly touch: boolean;
 	readonly actions: RefObject<ComposerActions<MessageChip> | null>;
 	readonly onSubmit: (message: Message, details: ComposerSubmitDetails) => void;
@@ -493,6 +501,11 @@ const DraftRoot = memo(function DraftRoot(props: {
 	const types = useRegistry(MentionTypes);
 	const { store, actions, marks, where, uploads } = props;
 	const value = useSyncExternalStore(store.subscribe, () => store.read().value);
+	const { onDraft } = props;
+	const empty = value.length === 0;
+	useLayoutEffect(() => {
+		onDraft?.(empty ? "empty" : "present");
+	}, [onDraft, empty]);
 	const marked = useSyncExternalStore(marks.subscribe, marks.read);
 	useEffect(() => marks.track(value), [marks, value]);
 	const place = useMemo(() => ({ where, marks: marked, uploads }), [where, marked, uploads]);

@@ -32,7 +32,7 @@ import { type Deferred, draftUploadsOf } from "./uploads.ts";
 /**
  * What a composer hands over (`handOver`): the reader, the session the send made, the message as the composer held it
  * and how it goes, its held files (none: it holds none), and where it goes back while its conversation isn't known (the
- * composer's draft and the send's number there).
+ * composer's refusal, with the original send's number and draft choice).
  */
 export type HandedAsked = {
 	readonly person: PersonId;
@@ -40,8 +40,7 @@ export type HandedAsked = {
 	readonly message: Message;
 	readonly how: SendHow;
 	readonly files: Deferred | undefined;
-	readonly source: DraftStore;
-	readonly sent: number;
+	readonly refused: (why: string) => void;
 };
 
 /** A handed send as a transcript shows it: its key, its message, and the draft it belongs to (its upload's progress). */
@@ -296,7 +295,7 @@ class HandedSend {
 		this.settle();
 		if (stage.kind === "waiting" || this.#files === "held") {
 			held?.back();
-			this.asked.source.refused(this.asked.message, why, this.asked.sent);
+			this.asked.refused(why);
 			return;
 		}
 		void this.#landed.promise.then((landed) => putBack(landed, stage.target, stage.number, why));

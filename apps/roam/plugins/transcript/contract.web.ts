@@ -207,6 +207,12 @@ export type ComposerProps = {
 	 */
 	readonly draft: string;
 	/**
+	 * For a view keeping a choice beside its draft. Reports whether the draft holds words or chips on mount,
+	 * when that changes and when the callback changes. Outside a session, a send put back into an empty draft
+	 * reports "present" to the callback from send time even if the view has closed.
+	 */
+	readonly onDraft?: ((state: "empty" | "present") => void) | undefined;
+	/**
 	 * Where the composer writes: its workspace (a session's own inside one), and in a session its id and conversation.
 	 * The completions look there (`@`: its people, its agent, its things), and in the places its chips add.
 	 */
