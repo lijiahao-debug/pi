@@ -3,7 +3,8 @@
 // project back; with no project the trigger says "without a project" while the session gets a scratch folder. At a
 // project its chip in the menu's field, taken away, goes on to the location page ("No project" its chip), as the No
 // project row does: a folder picked shows in the trigger as the folder's words, the × puts the scratch folder back; the
-// scratch folder picked there is no project as the screen starts. Its list, search and pick: `place-picker.component.test.tsx`.
+// scratch folder picked there is no project as the screen starts. A draft keeps its project and folder across a reload.
+// Its list, search and pick: `place-picker.component.test.tsx`.
 // Skipped without `PI_ROAM_BROWSER_TESTS=1` and `CHROMIUM_BIN`.
 
 import assert from "node:assert/strict";
@@ -13,6 +14,32 @@ import { codingWorld } from "../../../test/coding-world.ts";
 import { commandRow, menuClosed } from "../../../test/page-tools.ts";
 
 describe("the start screen's Where", { skip: BROWSER_SKIP }, () => {
+	it("recovers the draft's project and chosen folder on reload", async () => {
+		const w = await codingWorld(DESKTOP);
+		try {
+			const { browser } = w.page;
+			await w.page.open(w.at([w.pi]));
+			await browser.wait(`${scratchAt(w.pi)} !== null`);
+			await pickProject(browser, "p3");
+			await browser.settled("[data-coding-start-change-folder]");
+			await browser.click("[data-coding-start-change-folder]");
+			await browser.settled(commandRow("Home"));
+			await browser.click(commandRow("Home"));
+			await menuClosed(browser);
+			const folder = q("[data-coding-start-places] [data-sessions-location]");
+			await browser.wait(`${folder}?.textContent.includes("~") === true`);
+			const field = "[data-coding-start-composer] [data-message]";
+			await browser.type(field, "In my home folder");
+			await browser.reload();
+			await browser.wait(`${q(field)}?.textContent === "In my home folder"`);
+			await browser.wait(`${q(`[data-coding-where="${w.p3}"]`)}?.textContent === "p3"`);
+			await browser.wait(`${folder}?.textContent.includes("~") === true`);
+			assert.deepEqual(browser.errors, []);
+		} finally {
+			await w.close();
+		}
+	});
+
 	for (const viewport of [DESKTOP, PHONE]) {
 		const form = viewport.phone ? "phone" : "desktop";
 
