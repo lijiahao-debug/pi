@@ -10,7 +10,7 @@
 // a failure puts it back into that session's composer, the person there already. Leaving before the session is made
 // gives the message back, nothing made. The session it opens shows in the rail: every level of its path opens, also
 // one the person folded (`startedIn`). Several sends may be on their way at once. A chip naming another place moves
-// nothing (the agent moves itself if asked). Keyed by its place, so a host moving it to another place starts it afresh.
+// nothing (the agent moves itself if asked). Each start screen has its own draft, including the place and folder picked.
 //
 // It is a drop zone (`AttachDrop`) from its mark to its field, as a session's conversation is. Files attach before the
 // first send as pending chips, nothing uploaded while the place or the location may still change; handed over with the
@@ -31,16 +31,20 @@ import {
 	type Context,
 	type Makes,
 	mayMake,
+	nullable,
+	obj,
+	opt,
 	type RolePlaceRow,
+	type Static,
 	sessionOf,
 	type Workspace,
-	type WorkspaceId,
+	WorkspaceId,
 	withAbortSignal,
 } from "@earendil-works/pi-roam/v1";
 import { type MachineId, ThisDevice } from "@earendil-works/pi-roam/v1/environments";
 import type { ModelChoice } from "@earendil-works/pi-roam/v1/harness";
 import {
-	type LocationChoice,
+	LocationChoice,
 	type LocationChoiceOrNull,
 	type SendPart,
 	SessionWorkspace,
@@ -50,6 +54,8 @@ import {
 	type Held,
 	type Hold,
 	PiMark,
+	type SlotHandle,
+	slotOf,
 	useHost,
 	useLinks,
 	useMessages,
@@ -79,7 +85,16 @@ import {
 	type SendHow,
 	TranscriptColumn,
 } from "@earendil-works/pi-roam/v1/web/transcript";
-import { type RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+	type RefObject,
+	useCallback,
+	useEffect,
+	useLayoutEffect,
+	useMemo,
+	useRef,
+	useState,
+	useSyncExternalStore,
+} from "react";
 import styles from "./coding.module.css";
 import type { StartComposerProps } from "./contract.web.ts";
 import { messages } from "./messages.ts";
@@ -87,6 +102,7 @@ import { PlacePicker } from "./place-picker.tsx";
 import { useRailRoot, useStartPlace } from "./rail-data.tsx";
 import { startedIn } from "./rail-folds.ts";
 import { type StartLocation, type StartPicks, StartWhere } from "./start-where.tsx";
+import { codingWeb } from "./web-plugin.ts";
 
 /**
  * What a send starts the session with, as a render knows it: still loading (the place, its rights, its Defaults or the
@@ -115,21 +131,57 @@ const NO_READ = [] as const;
 
 const WAITING: StartState = { kind: "waiting" };
 
+/** Where an unsent draft starts its session. No pick means the screen's own place and its Defaults. */
+const Target = nullable(obj({ where: WorkspaceId, location: opt(LocationChoice) }));
+type Target = Static<typeof Target>;
+const DraftTarget = codingWeb.pageSlot<Target>("draft-target", {
+	initial: null,
+	stored: { version: 1, schema: Target, evict: "last" },
+});
+
 /** The start composer, its Where preset to `place` (see the file's head): `StartComposer`'s implementation. */
 export function StartComposerImpl(props: StartComposerProps) {
-	// Keyed by its place: a host placing it at another place starts afresh (Where, its picks, the model), whatever the
-	// host keys itself.
-	return <StartComposerAt key={props.place} {...props} />;
+	// The draft belongs to the screen's place even when the person picks another. Read its target only once the
+	// page knows whose draft it is, before showing the field or asking for the chosen place's Defaults.
+	const draft = `start/${props.place}`;
+	const saved = slotOf(useHost(), DraftTarget, draft);
+	const ready = useSyncExternalStore(saved.subscribe, saved.ready);
+	return ready ? <StartComposerAt key={draft} {...props} draft={draft} saved={saved} /> : null;
 }
 
 /** The start composer at `place` (see `StartComposerImpl`). */
-function StartComposerAt({ place, onStarted }: StartComposerProps) {
+function StartComposerAt({
+	place,
+	onStarted,
+	draft,
+	saved,
+}: StartComposerProps & { readonly draft: string; readonly saved: SlotHandle<Target> }) {
 	const { t } = useMessages(messages);
 	// The places Where offers: at or below the rail's root; outside the app (a project's view drawn alone), at or
 	// below the screen's place.
 	const root = useRailRoot() ?? place;
-	// Where the session is made: the screen's place until the person picks another.
-	const [where, setWhere] = useState(place);
+	// Clearing the field forgets the stored pick, but keeps it on screen while the person edits or a send waits.
+	const [target, setTarget] = useState(saved.read);
+	// A failed send may return after the screen reopened. An explicit pick here takes precedence.
+	useLayoutEffect(
+		() =>
+			saved.subscribe(() => {
+				const restored = saved.read();
+				if (restored !== null) setTarget((current) => current ?? restored);
+			}),
+		[saved],
+	);
+	const onDraft = useCallback(
+		(state: "empty" | "present") => {
+			const next = state === "empty" ? null : target;
+			if (saved.read() === next) return;
+			if (next === null) saved.remove();
+			else saved.set(next);
+		},
+		[saved, target],
+	);
+	const where = target?.where ?? place;
+	const location = target?.location;
 	// The rail selects where the session will be made.
 	useStartPlace(where);
 	const held = useWorkspace(where, NO_READ);
@@ -146,10 +198,6 @@ function StartComposerAt({ place, onStarted }: StartComposerProps) {
 	// that is what the make sends.
 	const [model, setModel] = useState<ModelChoice | null | undefined>(undefined);
 	const shownModel = model === undefined ? (defaults?.model ?? firstOffered(models)) : model;
-	// Where it works: the location in effect at the chosen place (its Defaults') until the person picks one for this
-	// session there; another place starts again from its own.
-	const [picked, setPicked] = useState<{ readonly at: WorkspaceId; readonly location: LocationChoice }>();
-	const location = picked?.at === where ? picked.location : undefined;
 	// Whether a send found no model: the first-login ask shows from then on.
 	const [askedModel, setAskedModel] = useState(false);
 	const screen = useScreen();
@@ -221,27 +269,15 @@ function StartComposerAt({ place, onStarted }: StartComposerProps) {
 	// A place picked starts at its default location; a folder instead of a project is one at the rail's root.
 	const picks = useMemo<StartPicks>(
 		() => ({
-			onWhere: (place) => {
-				setWhere(place);
-				setPicked(undefined);
-			},
-			onLocation: (choice) => setPicked({ at: where, location: choice }),
-			onDefault: () => setPicked(undefined),
-			onFolder: (choice) => {
-				setWhere(root);
-				setPicked({ at: root, location: choice });
-			},
+			onWhere: (where) => setTarget({ where }),
+			onLocation: (location) => setTarget({ where, location }),
+			onDefault: () => setTarget({ where }),
+			onFolder: (location) => setTarget({ where: root, location }),
 		}),
 		[where, root],
 	);
 	// Away from where the screen starts over (the rail's root, its Defaults' location): the sentence's × puts both back.
-	const reset =
-		where === root && sentenceLocation?.kind !== "picked"
-			? undefined
-			: () => {
-					setWhere(root);
-					setPicked(undefined);
-				};
+	const reset = where === root && sentenceLocation?.kind !== "picked" ? undefined : () => picks.onWhere(root);
 	const footer = (
 		<ModelPicker addProvidersAt={where} models={models} onChange={setModel} value={shownModel} variant="ghost" />
 	);
@@ -278,9 +314,10 @@ function StartComposerAt({ place, onStarted }: StartComposerProps) {
 						</div>
 					) : null}
 					<Composer
-						draft={`start/${place}`}
+						draft={draft}
 						footer={footer}
 						location={shownFolder}
+						onDraft={onDraft}
 						ref={composer}
 						send={send}
 						where={writes}

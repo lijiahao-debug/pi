@@ -75,7 +75,8 @@ return workspace;
   The collapsed sidebar shows New and Search at its top and stacks Inbox, Settings and Expand above the mark.
   The sidebar's width and collapse are kept per person on the device.
 - **The start screen** ("What do you want to do?"): its Where says where the session is made and works: "Work without
-  a project" (a scratch folder), "Work in <folder>", or "Work on <project>", with Change folder. Pick the model, write
+  a project" (a scratch folder), "Work in <folder>", or "Work on <project>", with Change folder. When you return
+  to a draft, it keeps the project and folder you picked until you send or clear the message. Pick the model, write
   the first message and Send: the session is made and the message is its first input. Attached files upload into the
   new session once it is made. Without a model yet, Send keeps the message and asks you to sign in to a provider.
 - **A project**: made from New Project or Cmd+K's New project… (its folder, model and Private checkbox). Opening it
